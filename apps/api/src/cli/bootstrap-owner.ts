@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { contentKeyProviderFromEnv, unwrapEnvFromKeyManager } from "@rakazo/adapters";
 import { createAuth } from "@rakazo/auth";
+import { displayName } from "@rakazo/core";
 import { bootstrapUserSpace, createDb, runAsSystem } from "@rakazo/db";
 
 function required(name: string): string {
@@ -53,7 +54,7 @@ async function bootstrap() {
       await prisma.user.create({
         data: {
           id: userId,
-          name: "Account",
+          name: displayName(process.env.OWNER_NAME, "Account"),
           email,
           emailVerified: true,
           accounts: {

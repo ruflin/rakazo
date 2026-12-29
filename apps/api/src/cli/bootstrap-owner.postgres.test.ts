@@ -28,6 +28,7 @@ it.skipIf(!testDatabase)(
       ...process.env,
       DATABASE_URL: at(testDatabase),
       OWNER_EMAIL: "owner@example.test",
+      OWNER_NAME: "Test Owner",
       OWNER_PASSWORD: "bootstrap-test-password-12345",
       BETTER_AUTH_URL: "http://127.0.0.1:5173",
       BETTER_AUTH_SECRET: "bootstrap-test-secret-with-over-32-characters",
@@ -47,6 +48,7 @@ it.skipIf(!testDatabase)(
       ).toMatchObject({ ownerUserId: null });
       expect(await prisma.session.count()).toBe(0);
       expect(owner.emailVerified).toBe(true);
+      expect(owner.name).toBe("Test Owner");
       const memberships = await prisma.spaceMember.count({ where: { userId: owner.id } });
       expect(memberships).toBeGreaterThan(0);
       await prisma.user.update({ where: { id: owner.id }, data: { emailVerified: false } });

@@ -129,9 +129,9 @@ database where its policies allow: do not share a server between installations t
 1. Run **migrate** and wait until it has succeeded. It creates the schema, the job queue and the
    runtime login. If it stops with a message that it cannot create the login, use the SQL above.
 2. Start **api**, **worker** and **web**.
-3. Run **bootstrap** once. It creates the owner account from `OWNER_EMAIL` and `OWNER_PASSWORD` and
-   does not change the api's sign-up setting, so `SIGNUPS_ENABLED=false` must already be set on
-   the api.
+3. Run **bootstrap** once. It creates the owner account from `OWNER_EMAIL` and `OWNER_PASSWORD`
+   (and `OWNER_NAME`, if set, as the name others see). It does not change the api's sign-up setting,
+   so `SIGNUPS_ENABLED=false` must already be set on the api.
 
 Check that web reaches the api by calling the api's health procedure through the public address:
 
