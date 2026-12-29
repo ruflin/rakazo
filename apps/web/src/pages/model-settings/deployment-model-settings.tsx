@@ -1,5 +1,5 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import type { DeploymentModelSettings as Settings } from "@rakazo/contracts";
+import type { DeploymentModelList, DeploymentModelSettings as Settings } from "@rakazo/contracts";
 import { sameCompatibleModelEndpoint } from "@rakazo/core";
 import {
   Button,
@@ -13,9 +13,10 @@ import {
   toast,
 } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Notice } from "../../components/Notice";
 import { useSave, useSpaceQueries } from "../../lib/query/query";
+import { useSpaceRpc } from "../../lib/query/space-rpc";
 import { errorText } from "../../lib/query/user-error";
 import { ModelApiKeyAdvice } from "./ModelApiKeyAdvice";
 
@@ -31,6 +32,40 @@ function draftFrom(settings: Settings): Draft {
 }
 
 /**
+ * The models a typed key can use. The key stays in component state, never in the query cache, and
+ * a list counts only for the provider and key it was read with. A failed read leaves no list.
+ */
+function useTypedKeyModels(
+  list: (input: { provider: string; apiKey: string }) => Promise<DeploymentModelList>,
+) {
+  const requested = useRef("");
+  const [answer, setAnswer] = useState<{
+    request: string;
+    models: DeploymentModelList["models"];
+  }>();
+  const requestFor = ({ provider, apiKey }: Pick<Draft, "provider" | "apiKey">) =>
+    JSON.stringify([provider, apiKey.trim()]);
+  return {
+    modelsFor: (draft: Draft) =>
+      answer?.request === requestFor(draft) ? answer.models : undefined,
+    load: (draft: Draft) => {
+      const request = requestFor(draft);
+      if (!draft.apiKey.trim() || requested.current === request) return;
+      requested.current = request;
+      list({ provider: draft.provider, apiKey: draft.apiKey.trim() }).then(
+        ({ models }) => {
+          if (requested.current === request) setAnswer({ request, models });
+        },
+        () => {
+          // Leaving the field again retries.
+          if (requested.current === request) requested.current = "";
+        },
+      );
+    },
+  };
+}
+
+/**
  * An admin's choice of the model members without their own run on, and the key that pays for
  * it. "Default" goes back to the server's own. The key never comes back from the server.
  */
@@ -41,10 +76,12 @@ export function DeploymentModelSettings() {
   const keyId = useId();
   const modelId = useId();
   const queries = useSpaceQueries();
+  const rpc = useSpaceRpc();
   const read = useQuery(queries.models.deployment.get.queryOptions());
   const settings = read.data;
   // Null until edited, so what the server holds shows until then.
   const [edited, setEdited] = useState<Draft | null>(null);
+  const typedList = useTypedKeyModels((input) => rpc.models.deployment.listModels(input));
   const save = useSave({
     sensitive: true,
     failed: t`Could not save model settings`,
@@ -67,6 +104,20 @@ export function DeploymentModelSettings() {
     },
   });
 
+  const chosen = edited ?? (settings && draftFrom(settings));
+  const listsSavedKey = Boolean(
+    settings?.keySaved &&
+      chosen?.provider &&
+      chosen.provider === settings.provider &&
+      !settings.providers.find((entry) => entry.id === chosen.provider)?.customEndpoint,
+  );
+  const savedList = useQuery(
+    queries.models.deployment.listModels.queryOptions({
+      input: { provider: chosen?.provider ?? "" },
+      enabled: listsSavedKey,
+    }),
+  );
+
   if (!settings) {
     return read.error ? (
       <Notice tone="error" className="mb-8">
@@ -85,6 +136,20 @@ export function DeploymentModelSettings() {
     settings.keySaved &&
     draft.provider === settings.provider &&
     sameCompatibleModelEndpoint(draft.baseUrl, settings.baseUrl ?? "");
+  // The bundled list stands in until the provider's own arrives.
+  const listed =
+    (draft.apiKey.trim()
+      ? typedList.modelsFor(draft)
+      : listsSavedKey
+        ? savedList.data?.models
+        : undefined) ??
+    provider?.models ??
+    [];
+  // A choice made before the list arrived stays visible; saving checks it.
+  const kept = listed.some((model) => model.id === draft.modelId)
+    ? undefined
+    : provider?.models.find((model) => model.id === draft.modelId);
+  const models = kept ? [...listed, kept] : listed;
   // A key whose model no longer runs shows as Default, and saving that removes the key.
   const setAside = settings.keySaved && !settings.provider;
   return (
@@ -162,6 +227,9 @@ export function DeploymentModelSettings() {
                     }
                     required={!provider.customEndpoint && !keySaved}
                     onChange={(event) => set({ apiKey: event.target.value })}
+                    onBlur={() => {
+                      if (!provider.customEndpoint) typedList.load(draft);
+                    }}
                   />
                   <ModelApiKeyAdvice
                     id={`${keyId}-advice`}
@@ -185,7 +253,7 @@ export function DeploymentModelSettings() {
                       value={draft.modelId || null}
                       required
                       onValueChange={(next) => set({ modelId: next })}
-                      options={provider.models.map((model) => ({
+                      options={models.map((model) => ({
                         value: model.id,
                         label: model.label,
                       }))}

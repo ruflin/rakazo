@@ -7,7 +7,12 @@ import {
 } from "../account/analytics.js";
 import { Id, ThinkingLevelSchema } from "../ids.js";
 import { SettingsScopeSchema, settingsScopeInput } from "../settings-scope.js";
-import { DeploymentModelSettingsSchema, DeploymentModelUpdateSchema } from "./deployment-model.js";
+import {
+  DeploymentModelListInputSchema,
+  DeploymentModelListSchema,
+  DeploymentModelSettingsSchema,
+  DeploymentModelUpdateSchema,
+} from "./deployment-model.js";
 import { MediaModelRoleSchema, MediaModelsViewSchema } from "./media-models.js";
 import {
   ModelApiProtocolSchema,
@@ -233,6 +238,8 @@ export const modelsRpc = {
     /** Admin choice of the model members without their own run on, over the environment's. */
     deployment: {
       get: oc.output(DeploymentModelSettingsSchema),
+      /** One provider's models, read from the provider when it lists them. */
+      listModels: oc.input(DeploymentModelListInputSchema).output(DeploymentModelListSchema),
       update: oc.input(DeploymentModelUpdateSchema).output(DeploymentModelSettingsSchema),
     },
   },

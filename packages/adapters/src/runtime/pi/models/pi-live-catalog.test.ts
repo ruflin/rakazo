@@ -96,6 +96,25 @@ describe("live catalog merge and execution", () => {
       /RAKAZO_LIVE_MODEL_CATALOG/,
     );
   });
+  it("probes an unsaved key under the same policy without remembering it", async () => {
+    const bundled = listPiCatalog()
+      .filter((entry) => entry.provider === "opencode-go")
+      .map((entry) => entry.id);
+    const probe = vi.fn(async () => bundled);
+    const cache = new ProviderCatalogCache({ enabled: true, probe });
+    expect(await cache.probeKey("opencode-go", "fake-key")).toEqual(bundled);
+    expect(await cache.probeKey("opencode-go", "fake-key")).toEqual(bundled);
+    expect(probe).toHaveBeenCalledTimes(2);
+    probe.mockResolvedValueOnce(["unrelated-model"]);
+    expect(await cache.probeKey("opencode-go", "fake-key")).toBeUndefined();
+    probe.mockRejectedValueOnce(new Error("offline"));
+    expect(await cache.probeKey("opencode-go", "fake-key")).toBeUndefined();
+    const off = new ProviderCatalogCache({ enabled: false, probe });
+    probe.mockClear();
+    expect(await off.probeKey("opencode-go", "fake-key")).toBeUndefined();
+    expect(probe).not.toHaveBeenCalled();
+  });
+
   it("skips credential reads and both provider transports when probing is off", async () => {
     vi.stubEnv("RAKAZO_LIVE_MODEL_CATALOG", "off");
     const probe = vi.fn();

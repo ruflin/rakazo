@@ -81,6 +81,23 @@ describe("the model an admin set for everyone", () => {
     expect(resolved.billing).toBe("deployment");
   });
 
+  it("runs a model newer than the bundled list on the admin's key", async () => {
+    const { deps } = setup(false);
+    const provider = "opencode-go";
+    const deploymentModelId = "example-new-chat";
+    const resolved = await resolveModelKey(
+      deps,
+      scope.userId,
+      scope.spaceId,
+      null,
+      provider,
+      deploymentModelId,
+      undefined,
+      { adminSettings: { ...saved, deploymentModelProvider: provider, deploymentModelId } },
+    );
+    expect(resolved.apiKey).toBe("fake-admin-key");
+  });
+
   it("restores the current shared model without a personal connection", async () => {
     const { deps, load } = setup(false);
     const result = await resolveConnectedModelKey(

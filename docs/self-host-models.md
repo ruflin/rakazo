@@ -39,6 +39,7 @@ the API and worker, for models that have no stored credential.
 ### Default for everyone
 
 [Server admins](./self-host-accounts.md#server-admin-setup) can set the deployment model in **Settings → General → Open admin → Server defaults**. Choose a provider, paste the key and pick the model.
+Where the provider lists its models for that key, the list includes models newer than this Rakazo release.
 For **OpenAI-compatible**, enter the server URL, the exact model ID and an optional API key.
 The [same endpoint restrictions](#openai-compatible-connections) apply as for personal connections.
 Changing the server URL discards the saved key. Enter a new one if the new server needs it.
@@ -55,7 +56,7 @@ block is not offered there and a saved choice is ignored. Calls the operator pay
 deployment's approval checker, keep using the environment's keys. Messaging apps with open signup
 are turned on at startup only when the environment configures a model.
 
-`RAKAZO_LIVE_MODEL_CATALOG=off` (or `false`, `0`, `no`) disables provider and Codex live catalog probing; the default is on, and an unrecognized value stops the API at startup.
+`RAKAZO_LIVE_MODEL_CATALOG=off` (or `false`, `0`, `no`) disables provider and Codex live catalog probing, including for the model a server admin sets (one already saved keeps running); the default is on, and an unrecognized value stops the API at startup.
 
 ### DigitalOcean models
 

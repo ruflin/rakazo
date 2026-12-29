@@ -1,20 +1,31 @@
+import { createHash } from "node:crypto";
 import type { SecretCleanup } from "@rakazo/adapters";
 import {
   adminDeploymentModel,
   assertModelProviderAllowed,
+  catalogProviderProbeBaseUrl,
   cleanUpUnsavedSecret,
   DEPLOYMENT_MODEL_RECORD,
+  deploymentModelEntry,
+  deploymentModelOptions,
   deploymentModelProviders,
   finishSecretCleanup,
   loadAdminDeploymentConnection,
   modelCreditOfferings,
   prepareOpenAiCompatibleConnect,
+  providerCatalogCache,
   recordSecretCleanup,
   savedSecretIn,
   verifyCatalogProviderApiKey,
   verifyOpenAiCompatibleApiKey,
 } from "@rakazo/adapters";
-import type { Actor, DeploymentModelSettings, DeploymentModelUpdate } from "@rakazo/contracts";
+import type {
+  Actor,
+  DeploymentModelList,
+  DeploymentModelListInput,
+  DeploymentModelSettings,
+  DeploymentModelUpdate,
+} from "@rakazo/contracts";
 import {
   assertHeaderSafeApiKey,
   canonicalPiProviderId,
@@ -29,7 +40,13 @@ import { modelConnectionRefusal } from "./model-credentials.js";
 
 export type DeploymentModelSettingsDeps = Pick<
   RouterDeps,
-  "prisma" | "secrets" | "jobs" | "billing" | "modelConnectionFetch" | "modelConnectionCheck"
+  | "prisma"
+  | "secrets"
+  | "jobs"
+  | "billing"
+  | "modelConnectionFetch"
+  | "modelConnectionCheck"
+  | "providerCatalog"
 > & { env: Pick<RouterDeps["env"], "adminEmails" | "mcpAllowPrivateEndpoint"> };
 
 const SAVED = {
@@ -65,7 +82,13 @@ async function view(
     provider: active?.provider ?? null,
     modelId: active?.modelId ?? null,
     keySaved: endpoint ? Boolean(endpoint.apiKey) : Boolean(saved?.deploymentModelCredentialCipher),
-    providers: canSet ? deploymentModelProviders() : [],
+    providers: canSet
+      ? deploymentModelProviders().map((entry) =>
+          entry.id === active?.provider && !entry.customEndpoint
+            ? { ...entry, models: deploymentModelOptions(entry.id, undefined, active.modelId) }
+            : entry,
+        )
+      : [],
   };
 }
 
@@ -81,6 +104,58 @@ export async function getDeploymentModelSettings(
 ): Promise<DeploymentModelSettings> {
   await requireAdmin(deps, actor.userId);
   return view(deps, await readSaved(deps));
+}
+
+/** An admin asked for this list, so a first read may take as long as the probe itself. */
+const LIST_WAIT_MS = 5_000;
+
+/**
+ * What a provider offers the typed or saved key, newer models included. The bundled list stands
+ * in whenever the provider's cannot be read; saving is what checks the key.
+ */
+export async function listDeploymentModels(
+  deps: DeploymentModelSettingsDeps,
+  actor: Actor,
+  input: DeploymentModelListInput,
+  signal?: AbortSignal,
+): Promise<DeploymentModelList> {
+  await requireAdmin(deps, actor.userId);
+  const saved = await readSaved(deps);
+  const provider = connectableProvider(deps, saved, input.provider);
+  if (provider.customEndpoint) return { models: [] };
+  const active = adminDeploymentModel(saved);
+  const current = active?.provider === provider.id ? active : null;
+  const cipher =
+    saved?.deploymentModelProvider === provider.id ? saved.deploymentModelCredentialCipher : null;
+  const catalog = deps.providerCatalog ?? providerCatalogCache;
+  let ids: string[] | undefined;
+  if (input.apiKey) ids = await catalog.probeKey(provider.id, input.apiKey, signal);
+  else if (cipher)
+    ids = await catalog.read(
+      {
+        provider: provider.id,
+        secretId: DEPLOYMENT_MODEL_RECORD,
+        version: createHash("sha256").update(cipher).digest("hex"),
+        apiKey: async () => (await loadAdminDeploymentConnection(deps.secrets, cipher)).apiKey,
+      },
+      LIST_WAIT_MS,
+    );
+  return { models: deploymentModelOptions(provider.id, ids, current?.modelId) };
+}
+
+function connectableProvider(
+  deps: DeploymentModelSettingsDeps,
+  saved: SavedSettings | null,
+  requested: string,
+) {
+  if (!available(deps, saved))
+    throw new ClientError("BAD_REQUEST", "This server's model is set by its operator");
+  assertModelProviderAllowed(requested);
+  const provider = deploymentModelProviders().find(
+    (entry) => canonicalPiProviderId(entry.id) === canonicalPiProviderId(requested),
+  );
+  if (!provider) throw new ClientError("BAD_REQUEST", "Choose a provider that connects with a key");
+  return provider;
 }
 
 /**
@@ -182,13 +257,7 @@ async function prepareModel(
   signal?: AbortSignal,
 ) {
   const previous = await readSaved(deps);
-  if (!available(deps, previous))
-    throw new ClientError("BAD_REQUEST", "This server's model is set by its operator");
-  assertModelProviderAllowed(input.provider);
-  const provider = deploymentModelProviders().find(
-    (entry) => canonicalPiProviderId(entry.id) === canonicalPiProviderId(input.provider),
-  );
-  if (!provider) throw new ClientError("BAD_REQUEST", "Choose a provider that connects with a key");
+  const provider = connectableProvider(deps, previous, input.provider);
   const previousCipher =
     previous?.deploymentModelProvider === provider.id
       ? previous.deploymentModelCredentialCipher
@@ -218,15 +287,21 @@ async function prepareModel(
       throw modelConnectionRefusal(error, { apiKey: input.apiKey });
     }
   } else {
-    if (!provider.models.some((model) => model.id === input.modelId))
-      throw new ClientError("BAD_REQUEST", "Unknown model for this provider");
+    if (!deploymentModelEntry(provider.id, input.modelId))
+      throw new ClientError("BAD_REQUEST", UNKNOWN_MODEL);
+    // A model newer than the bundled list needs the provider to list it, unless already saved.
+    const unlisted =
+      !provider.models.some((model) => model.id === input.modelId) &&
+      !(previousCipher && previous?.deploymentModelId === input.modelId);
     if (input.apiKey) {
       await verifyKey(deps, provider.id, input.modelId, input.apiKey, signal);
+      if (unlisted) await assertListed(deps, provider.id, input.modelId, input.apiKey, signal);
       plaintext = JSON.stringify({ kind: "api_key", key: input.apiKey });
     } else if (previousCipher && previous?.deploymentModelId !== input.modelId) {
       const { apiKey } = await loadAdminDeploymentConnection(deps.secrets, previousCipher);
       if (!apiKey) throw new ClientError("BAD_REQUEST", "Enter an API key");
       await verifyKey(deps, provider.id, input.modelId, apiKey, signal);
+      if (unlisted) await assertListed(deps, provider.id, input.modelId, apiKey, signal);
     }
   }
   let cipher = previousCipher;
@@ -253,6 +328,27 @@ async function prepareModel(
       deploymentModelCredentialCipher: cipher,
     },
   };
+}
+
+const UNKNOWN_MODEL = "Unknown model for this provider";
+
+/** Asks the provider afresh: a cached failure must not refuse a model it does list. */
+async function assertListed(
+  deps: DeploymentModelSettingsDeps,
+  provider: string,
+  modelId: string,
+  apiKey: string,
+  signal?: AbortSignal,
+) {
+  const catalog = deps.providerCatalog ?? providerCatalogCache;
+  const ids = await catalog.probeKey(provider, apiKey, signal);
+  if (ids?.includes(modelId)) return;
+  throw new ClientError(
+    "BAD_REQUEST",
+    !ids && catalog.enabled && catalogProviderProbeBaseUrl(provider)
+      ? "Could not confirm this model with the provider. Try again."
+      : UNKNOWN_MODEL,
+  );
 }
 
 /** The same checks a member's own key gets before it is saved. */
