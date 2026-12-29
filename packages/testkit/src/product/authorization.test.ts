@@ -373,6 +373,7 @@ describeAuthorization("API authorization and resource isolation", () => {
       ["models/disconnectPreview"],
       ["models/disconnect"],
       ["models/deployment/get"],
+      ["models/deployment/listModels", { provider: "openrouter" }],
       ["models/deployment/update", { provider: null }],
       ["mcp/defaultClients/get"],
       [

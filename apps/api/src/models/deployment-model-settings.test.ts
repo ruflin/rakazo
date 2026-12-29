@@ -1,9 +1,11 @@
+import { deploymentModelOptions, ProviderCatalogCache } from "@rakazo/adapters";
 import type { Actor } from "@rakazo/contracts";
 import * as db from "@rakazo/db";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DeploymentModelSettingsDeps } from "./deployment-model-settings.js";
 import {
   getDeploymentModelSettings,
+  listDeploymentModels,
   updateDeploymentModelSettings,
 } from "./deployment-model-settings.js";
 
@@ -21,7 +23,9 @@ type Row = {
   deploymentModelCredentialCipher: string | null;
 };
 
-function setup(options: { row?: Row | null; credits?: boolean } = {}) {
+function setup(
+  options: { row?: Row | null; credits?: boolean; catalog?: ProviderCatalogCache } = {},
+) {
   let row: Row | null = options.row ?? null;
   let sealed = 0;
   const deploymentSettings = {
@@ -63,6 +67,7 @@ function setup(options: { row?: Row | null; credits?: boolean } = {}) {
     jobs: {},
     billing: options.credits ? { modelCreditsEnabled: true } : undefined,
     modelConnectionCheck,
+    providerCatalog: options.catalog ?? new ProviderCatalogCache({ enabled: false }),
     env: { adminEmails: [admin.email] },
   } as unknown as DeploymentModelSettingsDeps;
   return { deps, secrets, modelConnectionCheck, row: () => row };
@@ -219,6 +224,92 @@ describe("the model an admin sets for everyone", () => {
     expect(
       (await getDeploymentModelSettings(deps, admin)).providers.map((provider) => provider.id),
     ).toEqual(["openrouter"]);
+  });
+
+  describe("models newer than the bundled list", () => {
+    const provider = "opencode-go";
+    const modelId = "example-new-chat";
+    const savedRow = {
+      deploymentModelProvider: provider,
+      deploymentModelId: modelId,
+      deploymentModelCredentialCipher: "sealed-earlier",
+    };
+    const bundled = () => deploymentModelOptions(provider).map((model) => model.id);
+    const live = (enabled = true) => {
+      const probe = vi.fn(async (_input: { provider: string; apiKey: string }) => [
+        ...bundled(),
+        modelId,
+      ]);
+      return { probe, catalog: new ProviderCatalogCache({ enabled, probe }) };
+    };
+    const ids = (list: { models: { id: string }[] }) => list.models.map((model) => model.id);
+
+    it("lists them for the typed key and, once per key, for the saved one", async () => {
+      const { probe, catalog } = live();
+      const { deps } = setup({ catalog, row: { ...savedRow, deploymentModelId: bundled()[0]! } });
+      const typed = await listDeploymentModels(deps, admin, { provider, apiKey: "fake-typed-key" });
+      expect(ids(typed)).toContain(modelId);
+      expect(probe.mock.calls.at(-1)![0]).toEqual({ provider, apiKey: "fake-typed-key" });
+      for (let read = 0; read < 2; read++)
+        expect(ids(await listDeploymentModels(deps, admin, { provider }))).toContain(modelId);
+      expect(probe).toHaveBeenCalledTimes(2);
+      expect(probe.mock.calls.at(-1)![0]).toEqual({ provider, apiKey: "fake-saved-key" });
+    });
+
+    it("falls back to the bundled list without a key, an answer or live probing", async () => {
+      const { probe, catalog } = live();
+      const { deps } = setup({ catalog });
+      expect(ids(await listDeploymentModels(deps, admin, { provider }))).toEqual(bundled());
+      expect(probe).not.toHaveBeenCalled();
+      probe.mockRejectedValueOnce(new Error("offline"));
+      const failed = await listDeploymentModels(deps, admin, { provider, apiKey: "fake-key" });
+      expect(ids(failed)).toEqual(bundled());
+      const off = live(false);
+      const list = await listDeploymentModels(setup({ catalog: off.catalog }).deps, admin, {
+        provider,
+        apiKey: "fake-key",
+      });
+      expect(ids(list)).toEqual(bundled());
+      expect(off.probe).not.toHaveBeenCalled();
+    });
+
+    it("sends no key for a member or a provider the allowlist leaves out", async () => {
+      const { probe, catalog } = live();
+      const { deps } = setup({ catalog });
+      const input = { provider, apiKey: "fake-key" };
+      await expect(listDeploymentModels(deps, member, input)).rejects.toThrow("Admins only");
+      vi.stubEnv("RAKAZO_MODEL_PROVIDER_ALLOWLIST", "openrouter");
+      await expect(listDeploymentModels(deps, admin, input)).rejects.toThrow("not allowed");
+      expect(probe).not.toHaveBeenCalled();
+    });
+
+    it("saves one the provider lists and shows it without asking again", async () => {
+      const { probe, catalog } = live();
+      const { deps, row } = setup({ catalog });
+      const input = { provider, modelId, apiKey: "fake-admin-key" };
+      const settings = await updateDeploymentModelSettings(deps, admin, input);
+      expect(row()?.deploymentModelId).toBe(modelId);
+      expect(settings).toMatchObject({ provider, modelId, keySaved: true });
+      expect(settings.providers.find((entry) => entry.id === provider)?.models).toContainEqual(
+        expect.objectContaining({ id: modelId }),
+      );
+      expect(probe).toHaveBeenCalledTimes(1);
+      // Replacing the key keeps the saved model even while the list cannot be read.
+      probe.mockRejectedValue(new Error("offline"));
+      await updateDeploymentModelSettings(deps, admin, { ...input, apiKey: "fake-other-key" });
+      expect(row()?.deploymentModelCredentialCipher).toBe("sealed-2");
+    });
+
+    it("refuses one the provider does not list or cannot confirm", async () => {
+      const { probe, catalog } = live();
+      const { deps, secrets } = setup({ catalog });
+      const save = (id: string) =>
+        updateDeploymentModelSettings(deps, admin, { provider, modelId: id, apiKey: "fake-key" });
+      await expect(save("example-other-chat")).rejects.toThrow("Unknown model for this provider");
+      probe.mockRejectedValueOnce(new Error("offline"));
+      await expect(save(modelId)).rejects.toThrow("Could not confirm this model");
+      expect(secrets.put).not.toHaveBeenCalled();
+    });
   });
 
   it("offers nothing on a credits deployment, whose model is the operator's", async () => {

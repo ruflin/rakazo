@@ -3,6 +3,7 @@ import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { SecretStore } from "@rakazo/adapter-kit";
 import type { ModelSettings, ThinkingLevel } from "@rakazo/contracts";
 import { canonicalPiProviderId, MediaModelRoleSchema } from "@rakazo/contracts";
+import { deadlineSignal } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import { readModelCredential } from "../../../models/model-credential-read.js";
 import { parseModelSecret } from "../../../models/model-secret.js";
@@ -162,6 +163,7 @@ export class ProviderCatalogCache {
   private readonly cache: LiveCatalogCache<string>;
   private readonly probe: typeof probeCatalogProviderModels;
   private readonly enabledOverride: boolean | undefined;
+  private readonly deadlineMs: number;
   get enabled(): boolean {
     return this.enabledOverride ?? liveModelCatalogEnabled();
   }
@@ -179,12 +181,13 @@ export class ProviderCatalogCache {
   ) {
     this.enabledOverride = options.enabled;
     this.probe = options.probe ?? probeCatalogProviderModels;
+    this.deadlineMs = options.deadlineMs ?? 5_000;
     this.cache = new LiveCatalogCache({
       now: options.now,
       ttlMs: options.ttlMs ?? 6 * 60 * 60_000,
       failureTtlMs: options.failureTtlMs ?? 10 * 60_000,
       waitMs: options.waitMs ?? 1_500,
-      deadlineMs: options.deadlineMs ?? 5_000,
+      deadlineMs: this.deadlineMs,
       staleMaxAgeMs: 24 * 60 * 60_000,
       maxEntries: options.maxEntries ?? 256,
     });
@@ -208,6 +211,25 @@ export class ProviderCatalogCache {
       },
       waitMs,
     );
+  }
+  /** Lists with a key as it is now, under the same policy as `read`, and remembers nothing. */
+  async probeKey(
+    provider: string,
+    apiKey: string,
+    signal?: AbortSignal,
+  ): Promise<string[] | undefined> {
+    if (!this.enabled || !catalogProviderProbeBaseUrl(provider)) return undefined;
+    try {
+      const ids = await this.probe(
+        { provider, apiKey },
+        undefined,
+        deadlineSignal(this.deadlineMs, signal),
+      );
+      return trustedProviderModels(provider, ids) ? ids : undefined;
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return undefined;
+    }
   }
 }
 

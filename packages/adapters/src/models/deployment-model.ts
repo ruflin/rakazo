@@ -7,6 +7,10 @@ import {
   usableModelId,
 } from "@rakazo/contracts";
 import { modelCreditOfferings } from "../model-credits/offerings.js";
+import {
+  applyProviderLiveCatalog,
+  liveCatalogEntry,
+} from "../runtime/pi/models/pi-live-catalog.js";
 import { LOCAL_PROVIDER_ID, localModelIds } from "../runtime/pi/models/pi-local-provider-id.js";
 import type { PiCatalogEntry } from "../runtime/pi/models/pi-models.js";
 import { hiddenCatalogModel, listPiCatalog } from "../runtime/pi/models/pi-models.js";
@@ -125,16 +129,25 @@ export function adminDeploymentModel(
   const cipher = settings?.deploymentModelCredentialCipher;
   if (!provider || !modelId || !cipher) return null;
   if (settings.modelCreditsEnabled || modelCreditOfferings(env)) return null;
-  if (
-    !listPiCatalog().some(
-      (entry) =>
-        entry.provider === provider &&
-        (provider === OPENAI_COMPATIBLE_PROVIDER_ID ||
-          (entry.id === modelId && eligibleDeploymentModel(entry))),
-    )
-  )
-    return null;
-  return { provider, modelId, cipher };
+  const runs =
+    provider === OPENAI_COMPATIBLE_PROVIDER_ID
+      ? listPiCatalog().some((entry) => entry.provider === provider)
+      : deploymentModelEntry(provider, modelId);
+  return runs ? { provider, modelId, cipher } : null;
+}
+
+/**
+ * The entry a deployment key runs this model on: the bundled one, or for a model newer than the
+ * bundle the one execution infers. Runs ask this, so it never reads the network.
+ */
+export function deploymentModelEntry(
+  provider: string,
+  modelId: string,
+): PiCatalogEntry | undefined {
+  const entry =
+    listPiCatalog().find((entry) => entry.provider === provider && entry.id === modelId) ??
+    liveCatalogEntry(provider, modelId);
+  return entry && eligibleDeploymentModel(entry) ? entry : undefined;
 }
 
 export function matchingAdminDeploymentModel(
@@ -192,6 +205,36 @@ export function deploymentModelProviders(): DeploymentProvider[] {
     providers.set(entry.provider, provider);
   }
   return [...providers.values()];
+}
+
+/**
+ * A provider's models for a deployment key: the bundled ones, corrected by the ids the key lists
+ * when those are known. The saved model stays on offer either way.
+ */
+export function deploymentModelOptions(
+  provider: string,
+  liveIds?: readonly string[],
+  savedModelId?: string,
+): DeploymentProvider["models"] {
+  const bundled = listPiCatalog().filter((entry) => entry.provider === provider);
+  const entries = (
+    liveIds
+      ? applyProviderLiveCatalog(
+          bundled,
+          {
+            byProvider: { [provider]: "api_key" },
+            byModel: {},
+            secretIdByProvider: { [provider]: DEPLOYMENT_MODEL_RECORD },
+          },
+          new Map([[DEPLOYMENT_MODEL_RECORD, liveIds]]),
+        )
+      : bundled
+  ).filter(eligibleDeploymentModel);
+  const saved =
+    savedModelId && !entries.some((entry) => entry.id === savedModelId)
+      ? deploymentModelEntry(provider, savedModelId)
+      : undefined;
+  return [...entries, ...(saved ? [saved] : [])].map(({ id, label }) => ({ id, label }));
 }
 
 function eligibleDeploymentModel(entry: PiCatalogEntry): boolean {

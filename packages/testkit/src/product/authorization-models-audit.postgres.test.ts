@@ -688,6 +688,9 @@ describeAuthorization("API authorization: space deletion, models, and audit", ()
         apiKey: "fake-key",
       });
       await expectForbidden(app, cookie, "models/deployment/get", {});
+      await expectForbidden(app, cookie, "models/deployment/listModels", {
+        provider: "openrouter",
+      });
       await expectForbidden(app, cookie, "models/deployment/update", {
         provider: "openrouter",
         modelId: "anthropic/claude-haiku-5.5",

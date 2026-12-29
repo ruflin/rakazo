@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { listPiCatalog } from "../runtime/pi/models/pi-models.js";
 import {
   adminDeploymentModel,
+  deploymentModelOptions,
   deploymentModelProviders,
   matchingAdminDeploymentModel,
   resolveDeploymentModel,
@@ -205,6 +206,38 @@ describe("an admin's default for everyone", () => {
     });
     expect(matchingAdminDeploymentModel(saved, "openrouter", "claude-sonnet-5")).toBeNull();
     expect(matchingAdminDeploymentModel(saved, "anthropic", "claude-opus-5")).toBeNull();
+  });
+
+  it("runs a model newer than the bundled list only where execution can infer it", () => {
+    const newer = (provider: string, modelId: string) =>
+      adminDeploymentModel({
+        ...saved,
+        deploymentModelProvider: provider,
+        deploymentModelId: modelId,
+      });
+    expect(newer("opencode-go", "example-new-chat")).toMatchObject({
+      modelId: "example-new-chat",
+    });
+    expect(newer("opencode-go", "example-embedding")).toBeNull();
+    // Anthropic's own protocol has no model to infer one from.
+    expect(newer("anthropic", "example-new-chat")).toBeNull();
+    expect(newer("openai-codex", "example-new-chat")).toBeNull();
+    expect(newer("unknown-provider", "example-new-chat")).toBeNull();
+    vi.stubEnv("RAKAZO_MODEL_PROVIDER_ALLOWLIST", "anthropic");
+    expect(newer("opencode-go", "example-new-chat")).toBeNull();
+  });
+
+  it("corrects a provider's models by the ids its key lists and keeps the saved one", () => {
+    const bundled = deploymentModelOptions("opencode-go").map((model) => model.id);
+    const [retired, ...served] = bundled;
+    const ids = (live?: string[], savedId?: string) =>
+      deploymentModelOptions("opencode-go", live, savedId).map((model) => model.id);
+    expect(ids([...served, "example-new-chat", "example-embedding"])).toEqual([
+      ...served,
+      "example-new-chat",
+    ]);
+    expect(ids(served, retired)).toEqual([...served, retired]);
+    expect(ids(undefined, "example-new-chat")).toEqual([...bundled, "example-new-chat"]);
   });
 
   it("offers key-based providers and a custom endpoint without placeholder models", () => {

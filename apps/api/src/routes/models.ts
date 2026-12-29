@@ -70,6 +70,7 @@ import {
 import { mayUsePrivateEndpoint } from "../integrations/mcp-servers.js";
 import {
   getDeploymentModelSettings,
+  listDeploymentModels,
   updateDeploymentModelSettings,
 } from "../models/deployment-model-settings.js";
 import {
@@ -894,6 +895,9 @@ export function modelsRoutes(ctx: RouterContext) {
       deployment: {
         get: authed.models.deployment.get.handler(({ context }) =>
           getDeploymentModelSettings(deps, context.actor),
+        ),
+        listModels: authed.models.deployment.listModels.handler(({ context, input }) =>
+          listDeploymentModels(deps, context.actor, input, context.signal),
         ),
         update: authed.models.deployment.update.handler(async ({ context, input }) => {
           const saved = await updateDeploymentModelSettings(

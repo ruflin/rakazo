@@ -33,7 +33,9 @@ vi.mock("@rakazo/ui-web", async (importOriginal) => ({
   SectionHeading: ({ children }: { children?: ReactNode }) => <h3>{children}</h3>,
 }));
 vi.mock("../../components/ai/primitives", () => ({ SuccessPop: () => null }));
-const { deployment } = vi.hoisted(() => ({ deployment: { get: vi.fn(), update: vi.fn() } }));
+const { deployment } = vi.hoisted(() => ({
+  deployment: { get: vi.fn(), listModels: vi.fn(), update: vi.fn() },
+}));
 // Like the real client, every property read returns a new object.
 vi.mock("../../lib/query/rpc", () => {
   const rpc = {
@@ -81,6 +83,7 @@ beforeEach(() => {
   i18n.loadAndActivate({ locale: "en", messages: {} });
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.clearAllMocks();
+  deployment.listModels.mockRejectedValue(new Error("offline"));
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -213,6 +216,69 @@ it("asks for a key for another provider and sends it once", async () => {
     modelId: "other-model",
     apiKey: "fake-admin-key",
   });
+});
+
+// A closed list can linger in the test DOM, so read the one opened last.
+const optionLabels = () =>
+  [...([...document.querySelectorAll('[role="listbox"]')].at(-1)?.children ?? [])].flatMap((node) =>
+    [...(node.matches('[role="option"]') ? [node] : node.querySelectorAll('[role="option"]'))].map(
+      (option) => option.textContent,
+    ),
+  );
+
+it("offers what the provider lists for the saved key", async () => {
+  deployment.get.mockResolvedValue(saved);
+  deployment.listModels.mockResolvedValue({
+    models: [...providers[0]!.models, { id: "new-model", label: "New" }],
+  });
+  deployment.update.mockResolvedValue({ ...saved, modelId: "new-model" });
+  await render();
+  await act(flush);
+  expect(deployment.listModels.mock.calls[0]?.[0]).toEqual({ provider: "example-provider" });
+  await choose("Model", "New");
+  await act(async () => host.querySelector("form")?.requestSubmit());
+  expect(deployment.update).toHaveBeenCalledWith({
+    provider: "example-provider",
+    modelId: "new-model",
+  });
+});
+
+it("lists a typed key's models on leaving the field and ignores an answer for an earlier key", async () => {
+  deployment.get.mockResolvedValue(saved);
+  await render();
+  await choose("Provider", "Other Provider");
+  const first = deferred<{ models: { id: string; label: string }[] }>();
+  const second = deferred<{ models: { id: string; label: string }[] }>();
+  deployment.listModels.mockReset();
+  deployment.listModels.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  const type = async (key: string) => {
+    await act(async () => field("API key")?.focus());
+    await act(async () => paste("API key", key));
+    await act(async () => field("API key")?.blur());
+  };
+  await type("fake-key-one");
+  await type("fake-key-two");
+  expect(deployment.listModels.mock.calls.map(([input]) => input)).toEqual([
+    { provider: "other-provider", apiKey: "fake-key-one" },
+    { provider: "other-provider", apiKey: "fake-key-two" },
+  ]);
+  await act(async () => second.resolve({ models: [{ id: "second-model", label: "Second" }] }));
+  await act(async () => first.resolve({ models: [{ id: "first-model", label: "First" }] }));
+  await act(async () => field("Model")?.click());
+  // The model chosen before the list arrived stays on offer.
+  expect(optionLabels()).toEqual(["Second", "Other"]);
+});
+
+it("keeps the bundled models when the typed key's cannot be read", async () => {
+  deployment.get.mockResolvedValue(saved);
+  await render();
+  await choose("Provider", "Other Provider");
+  await act(async () => field("API key")?.focus());
+  await act(async () => paste("API key", "fake-key"));
+  await act(async () => field("API key")?.blur());
+  expect(toast.error).not.toHaveBeenCalled();
+  await act(async () => field("Model")?.click());
+  expect(optionLabels()).toEqual(["Other"]);
 });
 
 it("goes back to the server's own model", async () => {
