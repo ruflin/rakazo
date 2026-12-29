@@ -134,7 +134,7 @@ describe.skipIf(!databaseUrl)("first-account setup", () => {
   }
 
   function claim(token: string, credentials = account) {
-    return post("first-account", { ...credentials, token });
+    return post("first-account", { name: "First Owner", ...credentials, token });
   }
 
   function createVerifiedAccount(email: string) {
@@ -292,10 +292,10 @@ describe.skipIf(!databaseUrl)("first-account setup", () => {
     const users = await runAsSystem("read first-account admin grants", () =>
       handles.prisma.user.findMany({
         where: { email: { in: [account.email, otherEmail] } },
-        select: { email: true, serverAdmin: true },
+        select: { name: true, email: true, serverAdmin: true },
       }),
     );
-    expect(users).toEqual([{ email: account.email, serverAdmin: true }]);
+    expect(users).toEqual([{ name: "First Owner", email: account.email, serverAdmin: true }]);
   });
 
   it("creates credentials the first account can sign in with", async () => {

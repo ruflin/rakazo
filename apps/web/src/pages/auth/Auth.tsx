@@ -35,6 +35,7 @@ import { clearComposerDrafts } from "../../lib/composer/composer-draft";
 import { desktopBridge, windowChromeKind } from "../../lib/platform/desktop";
 import { clearSpaceSelection } from "../../lib/query/rpc";
 import { authErrorText, credentialIssueText } from "../../lib/query/user-error";
+import { FirstAccountFields } from "./FirstAccountFields";
 import { PasswordResetUnavailable } from "./PasswordResetUnavailable";
 
 const fieldClass = "mt-2";
@@ -242,7 +243,12 @@ export function AuthPage({
         const response = await fetch("/api/auth/first-account", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ email: email.trim(), password, token: setupToken }),
+          body: JSON.stringify({
+            name: name.trim(),
+            email: email.trim(),
+            password,
+            token: setupToken,
+          }),
         });
         if (response.status === 409) {
           clearSetupToken();
@@ -458,38 +464,16 @@ export function AuthPage({
       <AuthFrame title={<Trans>Set up Rakazo</Trans>} onSubmit={submit}>
         {setupToken ? (
           <>
-            <FieldGroup>
-              <Field>
-                <FieldLabel htmlFor="setup-email">
-                  <Trans>Email</Trans>
-                </FieldLabel>
-                <Input
-                  id="setup-email"
-                  type="email"
-                  autoComplete="username"
-                  required
-                  value={email}
-                  onChange={(event) => updateEmail(event.target.value)}
-                  onBlur={() => setEmailBlurred(true)}
-                />
-                {emailTypoHint}
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="setup-password">
-                  <Trans>Password</Trans>
-                </FieldLabel>
-                <Input
-                  id="setup-password"
-                  type="password"
-                  autoComplete="new-password"
-                  required
-                  minLength={16}
-                  maxLength={MAX_PASSWORD_LENGTH}
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                />
-              </Field>
-            </FieldGroup>
+            <FirstAccountFields
+              name={name}
+              onNameChange={setName}
+              email={email}
+              onEmailChange={updateEmail}
+              onEmailBlur={() => setEmailBlurred(true)}
+              emailHint={emailTypoHint}
+              password={password}
+              onPasswordChange={setPassword}
+            />
             {setupError}
             <Button className={submitClass} type="submit" disabled={pending}>
               <Trans>Create account</Trans>

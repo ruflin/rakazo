@@ -38,6 +38,7 @@ test("the setup link still works after refreshing the form", async ({ page }) =>
   await page.goto("/sign-up#setup=example");
   await expect(page).toHaveURL(/\/sign-up$/);
   await page.reload();
+  await page.getByLabel("Name").fill("Setup Owner");
   await page.getByLabel("Email").fill("setup@example.test");
   await page.getByLabel("Password", { exact: true }).fill("fake-owner-password-123");
   const [request] = await Promise.all([
@@ -62,6 +63,7 @@ test("a setup link stays private when loading sign-in options fails", async ({ p
 test("a rejected setup link returns to the setup instructions", async ({ page }, testInfo) => {
   await page.route("**/api/auth/first-account", (route) => route.fulfill({ status: 403 }));
   await page.goto("/sign-up#setup=example");
+  await page.getByLabel("Name").fill("Setup Owner");
   await page.getByLabel("Email").fill("setup@example.test");
   await page.getByLabel("Password", { exact: true }).fill("fake-owner-password-123");
   await page.getByRole("button", { name: "Create account" }).click();
@@ -81,6 +83,7 @@ test("a failed automatic sign-in after setup lets the owner sign in again", asyn
   await page.route("**/api/auth/first-account", (route) => route.fulfill({ status: 204 }));
   await page.route("**/api/auth/sign-in/email", (route) => route.abort());
   await page.goto("/sign-up?next=%2Fintegrations%2Fsetup#setup=example");
+  await page.getByLabel("Name").fill("Setup Owner");
   await page.getByLabel("Email").fill("setup@example.test");
   await page.getByLabel("Password", { exact: true }).fill("fake-owner-password-123");
   await page.getByRole("button", { name: "Create account" }).click();
@@ -95,6 +98,7 @@ test("the setup form offers to correct a likely email typo before submitting", a
 }, testInfo) => {
   await page.route("**/api/auth/first-account", (route) => route.fulfill({ status: 403 }));
   await page.goto("/sign-up#setup=example");
+  await page.getByLabel("Name").fill("Setup Owner");
   await page.getByLabel("Email").fill("setup-example@gmial.com");
   await page.getByLabel("Password", { exact: true }).fill("fake-owner-password-123");
   await page.getByRole("button", { name: "Create account" }).click();
@@ -126,6 +130,7 @@ test("a setup form opened before another claim redirects to sign-in", async ({
     return route.fulfill({ status: 409 });
   });
   await page.goto("/sign-up#setup=example");
+  await page.getByLabel("Name").fill("Setup Owner");
   await page.getByLabel("Email").fill("setup@example.test");
   await page.getByLabel("Password", { exact: true }).fill("fake-owner-password-123");
   await page.getByRole("button", { name: "Create account" }).click();
