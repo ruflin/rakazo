@@ -193,9 +193,11 @@ Create the intended account privately (the password stays in the shell environme
 ```bash
 read -r -p "Account email: " OWNER_EMAIL
 read -r -s -p "Account password (at least 16 characters): " OWNER_PASSWORD
-export OWNER_EMAIL OWNER_PASSWORD
-docker compose --env-file .env -f docker-compose.images.yml exec -e OWNER_EMAIL -e OWNER_PASSWORD api node dist/cli/bootstrap-owner.js
-unset OWNER_EMAIL OWNER_PASSWORD
+echo
+read -r -p "Name shown to others: " OWNER_NAME
+export OWNER_EMAIL OWNER_PASSWORD OWNER_NAME
+docker compose --env-file .env -f docker-compose.images.yml exec -e OWNER_EMAIL -e OWNER_PASSWORD -e OWNER_NAME api node dist/cli/bootstrap-owner.js
+unset OWNER_EMAIL OWNER_PASSWORD OWNER_NAME
 ```
 
 For a source checkout, use `-f infra/compose/docker-compose.yml` instead. This creates an ordinary verified account and a personal workspace, with no server privileges. For an existing unverified account, its password must match before it can be verified; an existing verified account is left unchanged.
