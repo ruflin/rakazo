@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Auth } from "@rakazo/auth";
 import { checkBreachedPassword, unprovenAddressRecord } from "@rakazo/auth";
-import { isMessagingEmail, MAX_PASSWORD_LENGTH } from "@rakazo/core";
+import { displayName, isMessagingEmail, MAX_PASSWORD_LENGTH } from "@rakazo/core";
 import type { Db, HeldLease } from "@rakazo/db";
 import {
   assertLeaseHeld,
@@ -22,6 +22,11 @@ import {
 } from "./first-account-link.js";
 
 const firstAccountInput = z.object({
+  name: z
+    .string()
+    .trim()
+    .max(80)
+    .refine((name) => displayName(name, "") !== ""),
   email: z.string().trim().toLowerCase().max(254).email(),
   password: z.string().min(16).max(MAX_PASSWORD_LENGTH),
   token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
@@ -30,7 +35,7 @@ const firstAccountInput = z.object({
 async function claimFirstAccount(
   prisma: Db,
   lease: HeldLease,
-  { email, hash, token }: { email: string; hash: string; token: string },
+  { name, email, hash, token }: { name: string; email: string; hash: string; token: string },
 ) {
   return withFirstAccountSetupTransaction(prisma, async (tx) => {
     if (!(await firstAccountAvailable(tx))) return { status: 409 } as const;
@@ -41,7 +46,7 @@ async function claimFirstAccount(
     const user = await tx.user.create({
       data: {
         id,
-        name: "Account",
+        name,
         email,
         emailVerified: true,
         // The setup link is issued from a server shell, the same trust as the admin CLI grant.
@@ -94,7 +99,7 @@ export function mountFirstAccount(
     }
 
     return runAsSystem("create the first self-hosted account", async () => {
-      const { token, email, password } = parsed.data;
+      const { token, name, email, password } = parsed.data;
       if (!(await firstAccountAvailable(prisma))) {
         onSetupClosed();
         return c.body(null, 409);
@@ -120,7 +125,7 @@ export function mountFirstAccount(
               return { status: 400, code: "PASSWORD_COMPROMISED" } as const;
             }
             const hash = await context.password.hash(password);
-            return claimFirstAccount(prisma, lease, { email, hash, token });
+            return claimFirstAccount(prisma, lease, { name, email, hash, token });
           },
         );
         if (claim.status === 400) return c.json({ code: claim.code }, 400);
